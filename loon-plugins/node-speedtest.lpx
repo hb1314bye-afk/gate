@@ -1,0 +1,14 @@
+#!name = 节点带宽测试 (Surge同款)
+#!desc = 长按任意节点或在节点详情页运行「带宽测试」，使用同款 Apple CDN (mensura.cdn-apple.com) 多并发分片拉流 10 秒，输出每秒速率、总下载量、平均/中位数/峰值速度，且内存安全防闪退。
+#!author = Antigravity
+#!homepage = https://github.com/hb1314bye-afk/gate
+#!icon = speedometer.system
+#!tag = 节点测速
+
+[Argument]
+concurrency = select, "4", "2", "3", "4", "6", tag = 并发连接数, desc = 默认 4 并发（同 Surge 带宽测试）
+duration = select, "10", "5", "8", "10", tag = 测速时长(秒), desc = 默认 10 秒（同 Surge 带宽测试）
+chunkKB = select, "1024", "512", "1024", "1536", tag = 分片大小(KB), desc = 默认 1024KB（兼顾跑满带宽与防 50MB 内存上限）
+
+[Script]
+generic script-path=https://raw.githubusercontent.com/hb1314bye-afk/gate/main/loon-plugins/node-speedtest.js, timeout=30, tag=带宽测试, img-url=speedometer.system, argument=[{concurrency},{duration},{chunkKB}]
