@@ -1,5 +1,5 @@
 #!name = 晓晓优选每日任务
-#!desc = 奶思 fmz200 晓晓优选每日任务（Loon 专版）：打开晓晓优选 App 进「我的」自动抓取 token，每天 07:16 自动完成签到、分享、观看任务；也可在插件脚本页手动一键立即执行。
+#!desc = 奶思 fmz200 晓晓优选每日任务（Loon 专版）：打开晓晓优选 App 进「我的」自动抓取 token，每天 07:16 自动完成签到、分享、观看任务；也可在插件脚本页点定时任务立即手动执行。
 #!author = 奶思 (fmz200)
 #!homepage = https://github.com/fmz200/wool_scripts
 #!icon = https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/XiaoXiaoYouXuan.png
@@ -11,7 +11,6 @@ DOMAIN-SUFFIX, xiaoxiaoyouxuan.com, DIRECT
 [Script]
 http-response ^https:\/\/xxyx-client-api\.xiaoxiaoyouxuan\.com\/my script-path=https://raw.githubusercontent.com/fmz200/wool_scripts/main/Scripts/cookie/get_cookie.js, requires-body=true, timeout=60, tag=晓晓优选抓token, img-url=https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/XiaoXiaoYouXuan.png
 cron "16 7 * * *" script-path=https://raw.githubusercontent.com/fmz200/wool_scripts/main/Scripts/xxyx/xxyx_signin.js, timeout=300, tag=晓晓优选每日任务, img-url=https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/XiaoXiaoYouXuan.png
-generic script-path=https://raw.githubusercontent.com/fmz200/wool_scripts/main/Scripts/xxyx/xxyx_signin.js, timeout=300, tag=晓晓优选手动签到, img-url=https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/XiaoXiaoYouXuan.png
 
 [MitM]
 hostname = xxyx-client-api.xiaoxiaoyouxuan.com
