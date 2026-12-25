@@ -1,14 +1,14 @@
 /**
  * Loon 单节点带宽测试（Surge 同款 Apple CDN 多并发测速）
  * - 使用与 Surge 相同的测试源：https://mensura.cdn-apple.com/api/v1/gm/large
- * - 采用 HTTP 206 Range 分片拉流并即时释放缓冲，严格控制在 iOS NetworkExtension 50MB 内存红线内
- * - 长按任意节点 / 节点详情页运行「带宽测试」即可直接测该节点，无需切换当前节点
+ * - 采用 HTTP 206 Range 多并发分片拉流并即时释放缓冲，严格控制在 iOS NetworkExtension 50MB 内存红线内
+ * - 精准按 [0, duration] 窗口统计速率，消除收尾降并发拖低平均值的偏差
  */
 
 const TEST_URL = "https://mensura.cdn-apple.com/api/v1/gm/large";
 
 function parseArgs() {
-  let concurrency = 4;
+  let concurrency = 6;
   let duration = 10;
   let chunkKB = 1024;
 
@@ -44,12 +44,12 @@ function parseArgs() {
     }
   }
 
-  concurrency = Math.min(6, Math.max(1, isNaN(concurrency) ? 4 : concurrency));
+  concurrency = Math.min(8, Math.max(1, isNaN(concurrency) ? 6 : concurrency));
   duration = Math.min(15, Math.max(3, isNaN(duration) ? 10 : duration));
   chunkKB = Math.min(2048, Math.max(256, isNaN(chunkKB) ? 1024 : chunkKB));
 
-  // 内存安全保护：在途缓冲总上限 <= 6MB，防止触发 iOS NetworkExtension 50MB OOM
-  while (concurrency * chunkKB > 6144 && chunkKB > 512) {
+  // 内存安全保护：在途总缓冲 <= 8MB（实测峰值仅 ~33MB，距 50MB 红线留足余量）
+  while (concurrency * chunkKB > 8192 && chunkKB > 512) {
     chunkKB = Math.floor(chunkKB / 2);
   }
 
@@ -95,7 +95,6 @@ const cfg = parseArgs();
 const startMs = Date.now();
 const secBytes = new Array(cfg.durationSec).fill(0);
 let totalBytes = 0;
-let lastDoneMs = startMs;
 let completedChunks = 0;
 let errorCount = 0;
 let lastError = "";
@@ -107,10 +106,6 @@ let chunkSeq = 0;
 function finish() {
   if (finished) return;
   finished = true;
-
-  const endMs = Math.max(lastDoneMs, startMs + 100);
-  const elapsedSec = Math.max(0.1, (endMs - startMs) / 1000);
-  const measuredSec = Math.min(cfg.durationSec, Math.max(1, Math.ceil(elapsedSec)));
 
   if (totalBytes === 0) {
     const errText = lastError || "请求超时或节点不可用";
@@ -132,8 +127,10 @@ function finish() {
     return;
   }
 
-  const avgBps = totalBytes / elapsedSec;
-  const activeSecs = secBytes.slice(0, measuredSec).filter(function (v) { return v > 0; });
+  // 严格按 [0, durationSec] 测速窗口汇总，避免收尾排空期拉低 Avg
+  const windowBytes = secBytes.reduce(function (s, v) { return s + v; }, 0);
+  const avgBps = windowBytes / cfg.durationSec;
+  const activeSecs = secBytes.filter(function (v) { return v > 0; });
   const sorted = activeSecs.slice().sort(function (a, b) { return a - b; });
   const medBps = sorted.length
     ? (sorted.length % 2
@@ -199,7 +196,6 @@ function launchWorker() {
   }
 
   active++;
-  // 在 Apple 500MB 测试文件前 200 个切片区间轮询 Range，避免缓存命中
   const startByte = ((chunkSeq++) % 200) * cfg.chunkBytes;
   const endByte = startByte + cfg.chunkBytes - 1;
   const tReq = now;
@@ -211,7 +207,7 @@ function launchWorker() {
       "Cache-Control": "no-cache"
     },
     "binary-mode": true,
-    timeout: 10000
+    timeout: 7000
   };
   if (nodeName) {
     reqOpts.node = nodeName;
@@ -221,14 +217,12 @@ function launchWorker() {
     const tDone = Date.now();
     const ok = !err && resp && (resp.status === 206 || resp.status === 200) && data;
     const n = ok ? (data.byteLength || data.length || 0) : 0;
-    data = null; // 立即解除引用释放缓冲
+    data = null;
 
     if (n > 0) {
       totalBytes += n;
       completedChunks++;
-      if (tDone > lastDoneMs) lastDoneMs = tDone;
 
-      // 按请求耗时区间 [tReq, tDone] 线性分摊到每秒统计桶
       const a = Math.max(0, tReq - startMs);
       const b = Math.min(cfg.durationMs, tDone - startMs);
       const span = Math.max(1, tDone - tReq);
@@ -254,11 +248,10 @@ function launchWorker() {
   });
 }
 
-// 兜底定时器：到时长后最多再等 2.5s 收尾在途分片
 setTimeout(function () {
   stopped = true;
   finish();
-}, cfg.durationMs + 2500);
+}, cfg.durationMs + 2200);
 
 for (let i = 0; i < cfg.concurrency; i++) {
   launchWorker();
