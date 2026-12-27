@@ -1,7 +1,7 @@
 /**
  * 中国移动 App (12.x) 广告与弹窗净化脚本（Loon 专用）
  * - 支持 x-pen: 14 的 AES-128-CBC / PKCS#7 加解密响应及明文 JSON 响应
- * - 精准清理开屏广告素材、首页弹窗/悬浮球、水滴浮层、我的页营销卡片与底部瀑布流
+ * - 精准清理开屏广告素材、SDK 开屏等待时间、首页弹窗/悬浮球、水滴浮层、我的页营销卡片与底部瀑布流
  * - 保留登录、话费/流量查询、账单、欠费/割接提醒及全部基础功能
  */
 (function () {
@@ -86,11 +86,14 @@
     if (!isObj(r)) return false;
 
     if (route === 'launch') {
-      // 仅清空开屏广告图/视频/跳转，完整保留版本、隐私、登录与业务开关
+      // 仅清空开屏广告图/视频/跳转与 SDK 开屏等待时间，完整保留版本、隐私、登录与业务开关
       for (const k of ['startImgurl', 'videoUrl', 'actionUrl', 'marketId', 'videoMarketId']) {
         emptyString(r, k);
       }
-      emptyExisting(r, 'startImgInfo');
+      if (hasKey(r, 'startImgInfo')) delete r.startImgInfo;
+      if (typeof r.sdkAdWaitTime === 'number') r.sdkAdWaitTime = 0;
+      else if (typeof r.sdkAdWaitTime === 'string') r.sdkAdWaitTime = '0';
+      if (typeof r.preloadSwitch === 'string') r.preloadSwitch = '0';
       return true;
     }
 
