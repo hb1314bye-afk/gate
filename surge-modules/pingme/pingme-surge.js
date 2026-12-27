@@ -1,72 +1,11 @@
-// PingMe for Surge 5 - QX compatibility adapter.
-// Auto-synced from the author's main branch. Never put account data in GitHub.
-// Upstream: https://github.com/ZenmoFeiShi/Qx/blob/main/PingMe.js
-//
-// Adapted APIs: $prefs -> $persistentStore, $task.fetch -> $httpClient,
-// $notify -> $notification.post. Surge supplies $request and $done.
-// Both request-capture and cron hooks use this same script path.
-
-const $prefs = {
-  valueForKey(key) {
-    return $persistentStore.read(key);
-  },
-  setValueForKey(value, key) {
-    return $persistentStore.write(String(value), key);
-  }
-};
-
-const $task = {
-  fetch(options) {
-    return new Promise((resolve, reject) => {
-      if (!options || !options.url) {
-        reject({ error: 'Missing HTTP request URL' });
-        return;
-      }
-      const method = String(options.method || 'GET').toLowerCase();
-      if (method !== 'get') {
-        reject({ error: 'Unsupported PingMe HTTP method: ' + method });
-        return;
-      }
-      const req = { url: options.url, headers: options.headers || {} };
-      try {
-        $httpClient.get(req, (error, response, data) => {
-          if (error) {
-            reject({ error: String(error) });
-            return;
-          }
-          resolve({
-            body: typeof data === 'string' ? data : '',
-            statusCode: response ? (response.status || response.statusCode) : 0,
-            headers: response ? (response.headers || {}) : {}
-          });
-        });
-      } catch (e) {
-        reject({ error: String(e) });
-      }
-    });
-  }
-};
-
-function $notify(title, subtitle, body) {
-  $notification.post(String(title || ''), String(subtitle || ''), String(body || ''));
-}
-
-// --------- Original QX script starts below (not edited) ---------
-
-//2026/06/29
-/*
-@Name：PingMe 自动化签到+视频奖励
-@Author：怎么肥事
-
-[rewrite_local]
-^https:\/\/api\.pingmeapp\.net\/app\/queryBalanceAndBonus url script-request-header https://raw.githubusercontent.com/ZenmoFeiShi/Qx/refs/heads/main/PingMe.js
-
-[task_local]
-30 8,20 * * * https://raw.githubusercontent.com/ZenmoFeiShi/Qx/refs/heads/main/PingMe.js, tag=PingMe签到, enabled=true
-
-[MITM]
-hostname = api.pingmeapp.net
-*/
+/**
+ * PingMe 每日自动签到 + 视频奖励（Loon / Surge 通用优化版）
+ * - 自动按 callpin（回退 email/phone）对账号去重合并，App 升级或定位变化不再产生重复账号
+ * - 修复参数双重 URL 编码问题，请求参数与 MD5 签名与官方 PingMe iOS 客户端完全一致
+ * - 保留真实抓包 User-Agent，消除 query 与 UA 系统版本不一致的风控特征
+ * - 支持视频期间越过 24h 冷却边界自动补签，避免临界时间漏签
+ * - 通知推送后延迟 400ms 再执行 $done()，避免 Loon WKWebView 抢先销毁上下文导致丢通知
+ */
 
 const scriptName = 'PingMe';
 const storeKey = 'pingme_accounts_v1';
@@ -74,12 +13,87 @@ const SECRET = '0fOiukQq7jXZV2GRi9LGlO';
 const MAX_VIDEO = 5;
 const VIDEO_DELAY = 8000;
 const ACCOUNT_GAP = 3500;
+const NOTIFY_FLUSH_MS = 400;
 
-const IOS_VERSIONS = ['17.5.1','17.6.1','17.4.1','17.2.1','16.7.8','17.6','17.3.1','18.0.1','17.1.2','16.6.1'];
-const IOS_SCALES = ['2.00','3.00','3.00','2.00','3.00'];
-const IPHONE_MODELS = ['iPhone14,3','iPhone13,3','iPhone15,3','iPhone16,1','iPhone14,7','iPhone13,2','iPhone15,2','iPhone12,1'];
-const CFN_VERS = ['1410.0.3','1494.0.7','1568.100.1','1209.1','1474.0.4','1568.200.2'];
-const DARWIN_VERS = ['22.6.0','23.5.0','23.6.0','24.0.0','22.4.0'];
+let hasPostedNotification = false;
+
+function readStore(key) {
+  if (typeof $persistentStore !== 'undefined' && $persistentStore.read) {
+    return $persistentStore.read(key);
+  }
+  if (typeof $prefs !== 'undefined' && $prefs.valueForKey) {
+    return $prefs.valueForKey(key);
+  }
+  return null;
+}
+
+function writeStore(value, key) {
+  const str = String(value);
+  if (typeof $persistentStore !== 'undefined' && $persistentStore.write) {
+    return $persistentStore.write(str, key);
+  }
+  if (typeof $prefs !== 'undefined' && $prefs.setValueForKey) {
+    return $prefs.setValueForKey(str, key);
+  }
+  return false;
+}
+
+function httpGet(url, headers) {
+  return new Promise((resolve, reject) => {
+    if (!url) {
+      reject({ error: 'Missing HTTP request URL' });
+      return;
+    }
+    if (typeof $httpClient !== 'undefined' && $httpClient.get) {
+      try {
+        $httpClient.get({ url, headers: headers || {} }, (error, response, data) => {
+          if (error) {
+            reject({ error: String(error) });
+            return;
+          }
+          resolve({
+            body: typeof data === 'string' ? data : '',
+            statusCode: response ? (response.status || response.statusCode || 0) : 0,
+            headers: response ? (response.headers || {}) : {}
+          });
+        });
+      } catch (e) {
+        reject({ error: String(e) });
+      }
+      return;
+    }
+    if (typeof $task !== 'undefined' && $task.fetch) {
+      $task.fetch({ url, method: 'GET', headers: headers || {} }).then(resolve, reject);
+      return;
+    }
+    reject({ error: 'No supported HTTP client' });
+  });
+}
+
+function postNotification(title, subtitle, body) {
+  hasPostedNotification = true;
+  const t = String(title || '');
+  const s = String(subtitle || '');
+  const b = String(body || '');
+  console.log(`【${t} 通知】${s}\n${b}`);
+  if (typeof $notification !== 'undefined' && $notification.post) {
+    $notification.post(t, s, b);
+  } else if (typeof $notify === 'function') {
+    $notify(t, s, b);
+  }
+}
+
+function finish(result) {
+  const doneFn = () => {
+    if (typeof result !== 'undefined') $done(result);
+    else $done();
+  };
+  if (hasPostedNotification) {
+    setTimeout(doneFn, NOTIFY_FLUSH_MS);
+  } else {
+    doneFn();
+  }
+}
 
 function MD5(string) {
   function RotateLeft(lValue, iShiftBits) { return (lValue << iShiftBits) | (lValue >>> (32 - iShiftBits)); }
@@ -154,20 +168,29 @@ function MD5(string) {
   return (WordToHex(a) + WordToHex(b) + WordToHex(c) + WordToHex(d)).toLowerCase();
 }
 
+function safeDecodeOnce(v) {
+  if (typeof v !== 'string') return String(v == null ? '' : v);
+  try {
+    return decodeURIComponent(v);
+  } catch (e) {
+    return v;
+  }
+}
+
 function getUTCSignDate() {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
-  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth()+1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}`;
+  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}`;
 }
 
 function normalizeHeaderNameMap(headers) {
   const out = {};
-  Object.keys(headers || {}).forEach(k => out[k] = headers[k]);
+  Object.keys(headers || {}).forEach(k => { out[k] = headers[k]; });
   return out;
 }
 
 function parseRawQuery(url) {
-  const query = (url.split('?')[1] || '').split('#')[0];
+  const query = (String(url || '').split('?')[1] || '').split('#')[0];
   const rawMap = {};
   query.split('&').forEach(pair => {
     if (!pair) return;
@@ -180,19 +203,97 @@ function parseRawQuery(url) {
   return rawMap;
 }
 
-function fingerprintOf(paramsRaw) {
-  const drop = { sign:1, signDate:1, timestamp:1, ts:1, nonce:1, random:1, reqTime:1, reqId:1, requestId:1 };
-  const base = Object.keys(paramsRaw || {}).filter(k => !drop[k]).sort().map(k => `${k}=${paramsRaw[k]}`).join('&');
-  return MD5(base).slice(0, 12);
+// 稳定账号身份标识：优先 callpin，其次 email/phone，避免 App 升级/定位变化产生重复账号
+function accountIdentityOf(paramsRaw) {
+  const p = paramsRaw || {};
+  const callpin = safeDecodeOnce(p.callpin || '').trim();
+  if (callpin) return `callpin:${callpin}`;
+  const email = safeDecodeOnce(p.email || '').trim().toLowerCase();
+  if (email) return `email:${email}`;
+  const phone = safeDecodeOnce(p.phone || '').trim();
+  if (phone) return `phone:${phone}`;
+  const drop = { sign: 1, signDate: 1, timestamp: 1, ts: 1, nonce: 1, random: 1, reqTime: 1, reqId: 1, requestId: 1, appversion: 1, gps: 1, systemversion: 1 };
+  const base = Object.keys(p).filter(k => !drop[k]).sort().map(k => `${k}=${safeDecodeOnce(p[k])}`).join('&');
+  return `fp:${MD5(base).slice(0, 12)}`;
+}
+
+function accountIdFromIdentity(identity) {
+  return MD5(identity).slice(0, 12);
+}
+
+function getEmail(acc) {
+  if (acc && acc.email) return acc.email;
+  const raw = acc && acc.capture && acc.capture.paramsRaw ? (acc.capture.paramsRaw.email || '') : '';
+  return safeDecodeOnce(raw);
+}
+
+function dedupeStore(store) {
+  const byIdentity = {};
+  const identityOrder = [];
+  let changed = false;
+
+  const existingIds = (store.order || []).filter(id => store.accounts[id]);
+  Object.keys(store.accounts || {}).forEach(id => {
+    if (existingIds.indexOf(id) === -1) existingIds.push(id);
+  });
+
+  existingIds.forEach(id => {
+    const acc = store.accounts[id];
+    if (!acc || !acc.capture || !acc.capture.paramsRaw) {
+      changed = true;
+      return;
+    }
+    const ident = accountIdentityOf(acc.capture.paramsRaw);
+    if (!byIdentity[ident]) {
+      byIdentity[ident] = { id, acc };
+      identityOrder.push(ident);
+    } else {
+      changed = true;
+      const cur = byIdentity[ident];
+      const curTs = cur.acc.updatedAt || cur.acc.createdAt || 0;
+      const newTs = acc.updatedAt || acc.createdAt || 0;
+      if (newTs >= curTs) {
+        const merged = Object.assign({}, acc, {
+          createdAt: Math.min(cur.acc.createdAt || newTs, acc.createdAt || newTs)
+        });
+        byIdentity[ident] = { id, acc: merged };
+      } else {
+        cur.acc.createdAt = Math.min(cur.acc.createdAt || curTs, acc.createdAt || curTs);
+      }
+    }
+  });
+
+  if (changed) {
+    const nextAccounts = {};
+    const nextOrder = [];
+    identityOrder.forEach((ident, idx) => {
+      const item = byIdentity[ident];
+      const acc = item.acc;
+      acc.id = item.id;
+      if (!acc.alias || /^账号\d+$/.test(acc.alias)) {
+        acc.alias = `账号${idx + 1}`;
+      }
+      acc.uaSeed = idx;
+      nextAccounts[item.id] = acc;
+      nextOrder.push(item.id);
+    });
+    store.accounts = nextAccounts;
+    store.order = nextOrder;
+  }
+
+  return changed;
 }
 
 function loadStore() {
-  const raw = $prefs.valueForKey(storeKey);
+  const raw = readStore(storeKey);
   if (!raw) return { version: 1, accounts: {}, order: [] };
   try {
     const obj = JSON.parse(raw);
     if (!obj.accounts) obj.accounts = {};
     if (!Array.isArray(obj.order)) obj.order = Object.keys(obj.accounts);
+    if (dedupeStore(obj)) {
+      saveStore(obj);
+    }
     return obj;
   } catch (e) {
     return { version: 1, accounts: {}, order: [] };
@@ -200,36 +301,16 @@ function loadStore() {
 }
 
 function saveStore(store) {
-  $prefs.setValueForKey(JSON.stringify(store), storeKey);
+  writeStore(JSON.stringify(store), storeKey);
 }
 
-function pickItem(arr, seed) {
-  return arr[seed % arr.length];
-}
-
-function buildUA(baseUA, seed) {
-  const iosVer = pickItem(IOS_VERSIONS, seed);
-  const scale = pickItem(IOS_SCALES, seed + 1);
-  const model = pickItem(IPHONE_MODELS, seed + 2);
-  const cfn = pickItem(CFN_VERS, seed + 3);
-  const darwin = pickItem(DARWIN_VERS, seed + 4);
-  if (baseUA && typeof baseUA === 'string') {
-    let ua = baseUA;
-    let changed = false;
-    if (/iOS \d+(\.\d+){0,2}/.test(ua)) { ua = ua.replace(/iOS \d+(\.\d+){0,2}/, `iOS ${iosVer}`); changed = true; }
-    if (/Scale\/\d+(\.\d+)?/.test(ua)) { ua = ua.replace(/Scale\/\d+(\.\d+)?/, `Scale/${scale}`); changed = true; }
-    if (/iPhone\d+,\d+/.test(ua)) { ua = ua.replace(/iPhone\d+,\d+/, model); changed = true; }
-    if (/CFNetwork\/[\d.]+/.test(ua)) { ua = ua.replace(/CFNetwork\/[\d.]+/, `CFNetwork/${cfn}`); changed = true; }
-    if (/Darwin\/[\d.]+/.test(ua)) { ua = ua.replace(/Darwin\/[\d.]+/, `Darwin/${darwin}`); changed = true; }
-    if (changed) return ua;
-  }
-  return `PingMe/1.0.0 (${model}; iOS ${iosVer}; Scale/${scale}) CFNetwork/${cfn} Darwin/${darwin}`;
-}
-
-function buildSignedParamsRaw(capture, overrideDeviceId) {
+// 严格复刻官方客户端单次解码后排序签名 + 单次 encodeURIComponent 发送，消除双重编码
+function buildSignedParams(capture, overrideDeviceId) {
   const params = {};
   Object.keys(capture.paramsRaw || {}).forEach(k => {
-    if (k !== 'sign' && k !== 'signDate') params[k] = capture.paramsRaw[k];
+    if (k !== 'sign' && k !== 'signDate') {
+      params[k] = safeDecodeOnce(capture.paramsRaw[k]);
+    }
   });
   if (overrideDeviceId && params.uniquedeviceid) {
     params.uniquedeviceid = overrideDeviceId;
@@ -241,7 +322,7 @@ function buildSignedParamsRaw(capture, overrideDeviceId) {
 }
 
 function buildUrl(path, capture, overrideDeviceId) {
-  const params = buildSignedParamsRaw(capture, overrideDeviceId);
+  const params = buildSignedParams(capture, overrideDeviceId);
   const qs = Object.keys(params).map(k => `${k}=${encodeURIComponent(params[k])}`).join('&');
   return `https://api.pingmeapp.net/app/${path}?${qs}`;
 }
@@ -256,36 +337,26 @@ function genFakeDeviceId() {
   return `${randHex(8)}-${randHex(4)}-${randHex(4)}-${randHex(4)}-${randHex(12)}PingMeIOS`;
 }
 
-function cloneHeaders(headers) {
-  const out = {};
-  Object.keys(headers || {}).forEach(k => out[k] = headers[k]);
-  return out;
-}
-
-function buildHeaders(capture, ua) {
-  const headers = cloneHeaders(capture.headers || {});
-  delete headers['Content-Length']; delete headers['content-length'];
-  delete headers[':authority']; delete headers[':method']; delete headers[':path']; delete headers[':scheme'];
+function buildHeaders(capture, baseUA) {
+  const headers = {};
+  Object.keys(capture.headers || {}).forEach(k => {
+    const lk = k.toLowerCase();
+    if (
+      lk === 'content-length' ||
+      lk === ':authority' || lk === ':method' || lk === ':path' || lk === ':scheme' ||
+      lk === 'user-agent' || lk === 'connection' || lk === 'proxy-connection' || lk === 'keep-alive'
+    ) {
+      return;
+    }
+    headers[k] = capture.headers[k];
+  });
   headers['Host'] = 'api.pingmeapp.net';
   headers['Accept'] = headers['Accept'] || 'application/json';
-  Object.keys(headers).forEach(k => {
-    const lk = k.toLowerCase();
-    if (lk === 'user-agent' || lk === 'connection' || lk === 'proxy-connection' || lk === 'keep-alive') delete headers[k];
-  });
-  headers['User-Agent'] = ua;
+  headers['User-Agent'] = (baseUA && typeof baseUA === 'string')
+    ? baseUA
+    : 'PingMe/1.9.5 (tel.pingme; build:56; iOS 16.5.0) Alamofire/5.12.0';
   headers['Connection'] = 'close';
   return headers;
-}
-
-function getEmail(acc) {
-  if (acc && acc.email) return acc.email;
-  const raw = acc && acc.capture && acc.capture.paramsRaw ? (acc.capture.paramsRaw.email || '') : '';
-  try { return decodeURIComponent(raw); } catch (e) { return raw; }
-}
-
-function notify(title, body) {
-  console.log(`【${scriptName} 通知】${title}\n${body}`);
-  $notify(scriptName, title, body);
 }
 
 function isDeregistered(msg) {
@@ -310,18 +381,32 @@ function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
 
+function formatCoins(val) {
+  const n = Number(val);
+  if (!isFinite(n)) return String(val);
+  return Number(n.toFixed(4)).toString();
+}
+
 function runAccount(acc, index, total) {
   const email = getEmail(acc);
-  const tag = `[账号${index+1}/${total} ${acc.alias || acc.id}]`;
-  const ua = buildUA(acc.baseUA, acc.uaSeed);
-  const headers = buildHeaders(acc.capture, ua);
+  const tag = total > 1 ? `[账号${index + 1}/${total} ${acc.alias || acc.id}]` : `[${acc.alias || '主账号'}]`;
+  const headers = buildHeaders(acc.capture, acc.baseUA);
   const fakeDeviceId = genFakeDeviceId();
-  const msgs = [`${tag}${email ? `\n📧 ${email}` : ''}`];
-  const flag = { deregistered: false };
+  const msgs = [`${tag}${email ? ` ${email}` : ''}`];
+  const state = {
+    deregistered: false,
+    startBalance: null,
+    endBalance: null,
+    checkInOk: false,
+    checkInAlready: false,
+    videoOk: 0,
+    videoBonusSum: 0,
+    videoStopMsg: ''
+  };
 
   function fetchApi(path, useFakeId) {
     const overrideId = useFakeId ? fakeDeviceId : null;
-    const attempt = (n) => $task.fetch({ url: buildUrl(path, acc.capture, overrideId), method: 'GET', headers })
+    const attempt = (n) => httpGet(buildUrl(path, acc.capture, overrideId), headers)
       .catch(err => {
         const m = err && (err.error || String(err));
         if (n < 3 && /SSL|SSLSessionState|timeout|timed out|reset|connection|network|stream closed|closed|EOF/i.test(m || '')) {
@@ -343,18 +428,20 @@ function runAccount(acc, index, total) {
             try {
               const d = JSON.parse(res.body);
               if (d.retcode === 0) {
-                msgs.push(`🎬 视频${i}：+${d.result?.bonus || '?'} Coins`);
+                const b = Number(d.result && d.result.bonus) || 0;
+                state.videoOk++;
+                state.videoBonusSum += b;
                 resolve(next());
               } else {
-                msgs.push(`⏸ 视频${i}：${d.retmsg}`);
+                state.videoStopMsg = d.retmsg || `retcode=${d.retcode}`;
                 resolve();
               }
             } catch (e) {
-              msgs.push(`❌ 视频${i}：解析失败`);
+              state.videoStopMsg = '响应解析失败';
               resolve();
             }
           }).catch(err => {
-            msgs.push(`❌ 视频${i}：${err.error || '请求失败'}`);
+            state.videoStopMsg = err.error || '请求失败';
             resolve();
           });
         }, i === 0 ? 1500 : VIDEO_DELAY);
@@ -366,43 +453,98 @@ function runAccount(acc, index, total) {
   return fetchApi('queryBalanceAndBonus').then(res => {
     try {
       const d = JSON.parse(res.body);
-      if (d.retcode === 0) msgs.push(`💰 余额：${d.result.balance} Coins`);
-      else {
-        msgs.push(`⚠️ 查询：${d.retmsg}`);
-        if (isDeregistered(d.retmsg)) flag.deregistered = true;
+      if (d.retcode === 0 && d.result) {
+        state.startBalance = Number(d.result.balance);
+      } else {
+        msgs.push(`⚠️ 查询：${d.retmsg || res.statusCode}`);
+        if (isDeregistered(d.retmsg)) state.deregistered = true;
       }
-    } catch (e) { msgs.push('❌ 查询：解析失败'); }
-    if (flag.deregistered) return null;
+    } catch (e) {
+      msgs.push(`❌ 查询解析失败 (HTTP ${res.statusCode})`);
+    }
+    if (state.deregistered) return null;
     return fetchApi('checkIn');
   }).then(res => {
-    if (flag.deregistered || !res) return null;
+    if (state.deregistered || !res) return null;
     try {
       const d = JSON.parse(res.body);
-      if (d.retcode === 0) msgs.push(`✅ 签到：${(d.result?.bonusHint || d.retmsg || '').replace(/\n/g, ' ')}`);
-      else {
-        msgs.push(`⚠️ 签到：${d.retmsg}`);
-        if (isDeregistered(d.retmsg)) flag.deregistered = true;
+      if (d.retcode === 0) {
+        state.checkInOk = true;
+        const hint = ((d.result && d.result.bonusHint) || d.retmsg || '签到成功').replace(/\n+/g, ' ');
+        msgs.push(`✅ 签到：${hint}`);
+      } else if (d.retcode === 200009 || (typeof d.retmsg === 'string' && d.retmsg.indexOf('已经签过到') !== -1)) {
+        state.checkInAlready = true;
+        msgs.push('ℹ️ 签到：今日已签过');
+      } else {
+        msgs.push(`⚠️ 签到：${d.retmsg || `retcode=${d.retcode}`}`);
+        if (isDeregistered(d.retmsg)) state.deregistered = true;
       }
-    } catch (e) { msgs.push('❌ 签到：解析失败'); }
-    if (flag.deregistered) return null;
+    } catch (e) {
+      msgs.push(`❌ 签到解析失败 (HTTP ${res.statusCode})`);
+    }
+    if (state.deregistered) return null;
     return doVideoLoop(MAX_VIDEO);
   }).then(() => {
-    if (flag.deregistered) {
+    if (state.deregistered) {
       msgs.push('🗑 该账号已注销，将从存储中移除');
       return null;
     }
+    if (state.videoOk > 0) {
+      const suffix = state.videoStopMsg ? `（后续停止：${state.videoStopMsg}）` : '';
+      msgs.push(`🎬 视频：成功 ${state.videoOk}/${MAX_VIDEO} 次 (+${formatCoins(state.videoBonusSum)} Coins)${suffix}`);
+    } else if (state.videoStopMsg) {
+      msgs.push(`⏸ 视频：${state.videoStopMsg}`);
+    }
     return fetchApi('queryBalanceAndBonus');
   }).then(res => {
+    let allowCheckInAfterVideos = false;
     if (res) {
       try {
         const d = JSON.parse(res.body);
-        if (d.retcode === 0) msgs.push(`💰 最新余额：${d.result.balance} Coins`);
+        if (d.retcode === 0 && d.result) {
+          state.endBalance = Number(d.result.balance);
+          if (!state.checkInOk && d.result.isallowcheckin === true) {
+            allowCheckInAfterVideos = true;
+          }
+        }
       } catch (e) {}
     }
-    return { text: msgs.join('\n'), deregistered: flag.deregistered };
+    // 兜底：若视频期间（~42s）刚好越过 24h 冷却边界，立即补签一次
+    if (allowCheckInAfterVideos && !state.deregistered) {
+      return fetchApi('checkIn').then(ciRes => {
+        try {
+          const ci = JSON.parse(ciRes.body);
+          if (ci.retcode === 0) {
+            state.checkInOk = true;
+            state.checkInAlready = false;
+            const hint = ((ci.result && ci.result.bonusHint) || ci.retmsg || '补签成功').replace(/\n+/g, ' ');
+            const idx = msgs.findIndex(m => m.indexOf('ℹ️ 签到：') === 0);
+            if (idx !== -1) msgs[idx] = `✅ 签到（越界补签）：${hint}`;
+            else msgs.push(`✅ 签到（越界补签）：${hint}`);
+            return fetchApi('queryBalanceAndBonus').then(res2 => {
+              try {
+                const d2 = JSON.parse(res2.body);
+                if (d2.retcode === 0 && d2.result) state.endBalance = Number(d2.result.balance);
+              } catch (e) {}
+            });
+          }
+        } catch (e) {}
+      }).catch(() => {});
+    }
+  }).then(() => {
+    if (state.endBalance !== null && state.startBalance !== null) {
+      const delta = state.endBalance - state.startBalance;
+      const deltaStr = delta > 0 ? ` (+${formatCoins(delta)})` : '';
+      msgs.push(`💰 余额：${formatCoins(state.startBalance)} → ${formatCoins(state.endBalance)} Coins${deltaStr}`);
+    } else if (state.endBalance !== null) {
+      msgs.push(`💰 余额：${formatCoins(state.endBalance)} Coins`);
+    } else if (state.startBalance !== null) {
+      msgs.push(`💰 余额：${formatCoins(state.startBalance)} Coins`);
+    }
+    return { text: msgs.join('\n'), state };
   }).catch(err => {
     msgs.push(`❌ 异常：${err.error || String(err)}`);
-    return { text: msgs.join('\n'), deregistered: false };
+    return { text: msgs.join('\n'), state };
   });
 }
 
@@ -410,50 +552,72 @@ if (typeof $request !== 'undefined' && $request) {
   const paramsRaw = parseRawQuery($request.url);
   const headersMap = normalizeHeaderNameMap($request.headers || {});
   let baseUA = '';
-  Object.keys(headersMap).forEach(k => { if (k.toLowerCase() === 'user-agent') baseUA = headersMap[k]; });
+  Object.keys(headersMap).forEach(k => {
+    if (k.toLowerCase() === 'user-agent') baseUA = headersMap[k];
+  });
 
   const store = loadStore();
-  const fp = fingerprintOf(paramsRaw);
-  const now = Date.now();
-  const existed = !!store.accounts[fp];
-  const uaSeed = existed ? store.accounts[fp].uaSeed : store.order.length;
-  const alias = existed ? store.accounts[fp].alias : `账号${store.order.length + 1}`;
-  let email = '';
-  try { email = decodeURIComponent(paramsRaw.email || ''); } catch (e) { email = paramsRaw.email || ''; }
+  const ident = accountIdentityOf(paramsRaw);
 
-  store.accounts[fp] = {
-    id: fp,
+  // 查找同身份已有记录（避免版本升级/定位变动产生重复项）
+  let targetId = null;
+  store.order.forEach(id => {
+    const acc = store.accounts[id];
+    if (acc && acc.capture && acc.capture.paramsRaw && accountIdentityOf(acc.capture.paramsRaw) === ident) {
+      targetId = id;
+    }
+  });
+  if (!targetId) targetId = accountIdFromIdentity(ident);
+
+  const now = Date.now();
+  const existed = !!store.accounts[targetId];
+  const prev = existed ? store.accounts[targetId] : null;
+  const uaSeed = existed ? prev.uaSeed : store.order.length;
+  const alias = existed ? prev.alias : `账号${store.order.length + 1}`;
+  const email = safeDecodeOnce(paramsRaw.email || '');
+  const appVer = safeDecodeOnce(paramsRaw.appversion || '');
+
+  store.accounts[targetId] = {
+    id: targetId,
     alias,
     email,
     uaSeed,
     baseUA,
     capture: { url: $request.url, paramsRaw, headers: headersMap },
-    createdAt: existed ? store.accounts[fp].createdAt : now,
+    createdAt: existed ? prev.createdAt : now,
     updatedAt: now
   };
-  if (!existed) store.order.push(fp);
+  if (!existed) store.order.push(targetId);
   saveStore(store);
 
   const total = store.order.length;
-  notify(existed ? '🔄 账号参数已更新' : '✅ 新账号已入库', `${alias}（id:${fp}）${email ? `\n📧 ${email}` : ''}\n当前账号总数：${total}`);
-  console.log(`【${scriptName}】${existed ? 'update' : 'add'} account ${fp}\n${JSON.stringify(store.accounts[fp], null, 2)}`);
-  $done({});
+  const prevVer = existed && prev.capture && prev.capture.paramsRaw ? safeDecodeOnce(prev.capture.paramsRaw.appversion || '') : '';
+  const shouldNotify = !existed || appVer !== prevVer || (now - (prev.updatedAt || 0) > 60000);
+  if (shouldNotify) {
+    postNotification(
+      scriptName,
+      existed ? '🔄 账号参数已更新' : '✅ 新账号已入库',
+      `${alias}${appVer ? ` (v${appVer})` : ''}${email ? `\n📧 ${email}` : ''}\n当前账号总数：${total}`
+    );
+  }
+  console.log(`【${scriptName}】${existed ? 'update' : 'add'} account ${targetId} (${ident})`);
+  finish({});
 } else {
   const store = loadStore();
   const ids = store.order.filter(id => store.accounts[id]);
   if (!ids.length) {
-    notify('⚠️ 未抓到任何账号', '请先打开 PingMe 触发抓包');
-    $done();
+    postNotification(scriptName, '⚠️ 未抓到任何账号', '请先打开 PingMe App 触发自动抓取');
+    finish();
   } else {
     const total = ids.length;
-    const results = [];
+    const items = [];
     const deadIds = [];
     let chain = Promise.resolve();
     ids.forEach((id, idx) => {
       chain = chain.then(() => runAccount(store.accounts[id], idx, total))
         .then(r => {
-          results.push(r.text);
-          if (r.deregistered) deadIds.push(id);
+          items.push(r);
+          if (r.state && r.state.deregistered) deadIds.push(id);
         })
         .then(() => idx < ids.length - 1 ? sleep(ACCOUNT_GAP) : null);
     });
@@ -465,11 +629,23 @@ if (typeof $request !== 'undefined' && $request) {
         saveStore(freshStore);
         if (removed.length) extra = `\n———\n🗑 已移除注销账号：${removed.join('、')}（剩余${freshStore.order.length}个）`;
       }
-      notify(`🎉 全部完成 (${total}个账号)`, results.join('\n———\n') + extra);
-      $done();
+
+      let subtitle = `🎉 全部完成 (${total}个账号)`;
+      if (total === 1 && items[0] && items[0].state) {
+        const st = items[0].state;
+        const ciTag = st.checkInOk ? '签到成功' : (st.checkInAlready ? '今日已签' : '签到完成');
+        const gain = (st.endBalance !== null && st.startBalance !== null) ? (st.endBalance - st.startBalance) : 0;
+        const balPart = st.endBalance !== null
+          ? ` | 余额 ${formatCoins(st.endBalance)}${gain > 0 ? ` (+${formatCoins(gain)})` : ''}`
+          : '';
+        subtitle = `✅ ${ciTag} · 视频 ${st.videoOk}/${MAX_VIDEO}${balPart}`;
+      }
+
+      postNotification(scriptName, subtitle, items.map(x => x.text).join('\n———\n') + extra);
+      finish();
     }).catch(err => {
-      notify('❌ 任务异常', results.join('\n———\n') + '\n' + (err.error || String(err)));
-      $done();
+      postNotification(scriptName, '❌ 任务异常', items.map(x => x.text).join('\n———\n') + '\n' + (err.error || String(err)));
+      finish();
     });
   }
 }

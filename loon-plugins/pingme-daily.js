@@ -3,14 +3,8 @@
  * - 自动按 callpin（回退 email/phone）对账号去重合并，App 升级或定位变化不再产生重复账号
  * - 修复参数双重 URL 编码问题，请求参数与 MD5 签名与官方 PingMe iOS 客户端完全一致
  * - 保留真实抓包 User-Agent，消除 query 与 UA 系统版本不一致的风控特征
+ * - 支持视频期间越过 24h 冷却边界自动补签，避免临界时间漏签
  * - 通知推送后延迟 400ms 再执行 $done()，避免 Loon WKWebView 抢先销毁上下文导致丢通知
- *
- * Loon [Script] 示例：
- *   request if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/queryBalanceAndBonus(?:\?|$)/i then script("https://raw.githubusercontent.com/hb1314bye-afk/gate/main/loon-plugins/pingme-daily.js") with tag="PingMe 账号抓取"
- *   cron "35 8,20 * * *" then script("https://raw.githubusercontent.com/hb1314bye-afk/gate/main/loon-plugins/pingme-daily.js") with tag="PingMe 定时签到", timeout=600
- *
- * Loon [Mitm]：
- *   hostname = api.pingmeapp.net
  */
 
 const scriptName = 'PingMe';
@@ -503,14 +497,41 @@ function runAccount(acc, index, total) {
     }
     return fetchApi('queryBalanceAndBonus');
   }).then(res => {
+    let allowCheckInAfterVideos = false;
     if (res) {
       try {
         const d = JSON.parse(res.body);
         if (d.retcode === 0 && d.result) {
           state.endBalance = Number(d.result.balance);
+          if (!state.checkInOk && d.result.isallowcheckin === true) {
+            allowCheckInAfterVideos = true;
+          }
         }
       } catch (e) {}
     }
+    // 兜底：若视频期间（~42s）刚好越过 24h 冷却边界，立即补签一次
+    if (allowCheckInAfterVideos && !state.deregistered) {
+      return fetchApi('checkIn').then(ciRes => {
+        try {
+          const ci = JSON.parse(ciRes.body);
+          if (ci.retcode === 0) {
+            state.checkInOk = true;
+            state.checkInAlready = false;
+            const hint = ((ci.result && ci.result.bonusHint) || ci.retmsg || '补签成功').replace(/\n+/g, ' ');
+            const idx = msgs.findIndex(m => m.indexOf('ℹ️ 签到：') === 0);
+            if (idx !== -1) msgs[idx] = `✅ 签到（越界补签）：${hint}`;
+            else msgs.push(`✅ 签到（越界补签）：${hint}`);
+            return fetchApi('queryBalanceAndBonus').then(res2 => {
+              try {
+                const d2 = JSON.parse(res2.body);
+                if (d2.retcode === 0 && d2.result) state.endBalance = Number(d2.result.balance);
+              } catch (e) {}
+            });
+          }
+        } catch (e) {}
+      }).catch(() => {});
+    }
+  }).then(() => {
     if (state.endBalance !== null && state.startBalance !== null) {
       const delta = state.endBalance - state.startBalance;
       const deltaStr = delta > 0 ? ` (+${formatCoins(delta)})` : '';
