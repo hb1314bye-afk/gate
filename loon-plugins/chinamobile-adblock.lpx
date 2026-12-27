@@ -1,15 +1,20 @@
 #!name = 中国移动去广告净化
-#!desc = 适配中国移动 App 12.x（支持 x-pen=14 AES 加密接口解密清洗）：移除开屏广告、首页弹窗/悬浮球、水滴浮层、挽留弹窗、我的页营销卡片与底部推荐瀑布流，保留话费/流量查询与全部正常功能。首次启用后请在中国移动「我的 → 设置 → 清除缓存」后划掉重开以清除本地已缓存开屏图。
+#!desc = 适配中国移动 App 12.x（支持 x-pen=14 AES 加密接口解密清洗）：移除开屏广告并关闭 SDK 开屏等待（sdkAdWaitTime=0 / preloadSwitch=0）、拦截咪咕广告 SDK（ggx*.miguvideo.com）、清洗首页弹窗/悬浮球、水滴浮层、挽留弹窗、我的页营销卡片与底部推荐瀑布流，保留话费/流量查询与全部正常功能。若旧版开屏已固化在本地沙盒，保持插件开启并重装一次中国移动 App 即可彻底清除。
 #!author = Antigravity
 #!homepage = https://github.com/hb1314bye-afk/gate
 #!icon = https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/ChinaMobile.png
 #!tag = 去广告
 
 [Rule]
-# 移动开屏直连 IP 兜底拦截
+# 移动开屏直连 IP 与咪咕广告 SDK 兜底拦截
 IP-CIDR, 120.240.95.37/32, REJECT, no-resolve
+DOMAIN-SUFFIX, ggc.miguvideo.com, REJECT
+AND,((DOMAIN-KEYWORD,ggx),(DOMAIN-SUFFIX,miguvideo.com)),REJECT
 
 [Rewrite]
+# 拦截咪咕开屏广告 SDK（避免本地直连分流绕过插件 Rule）
+request if ${url} ~= /^https?:\/\/(?:ggc|ggx\d*)\.miguvideo\.com\//i then reject_dict(200)
+
 # 拦截纯推广/提示弹窗/直播浮窗/挽留弹窗接口（直接返回空对象，无报错等待）
 request if ${url} ~= /^https?:\/\/(?:client\.app\.coc|clientaccess|app)\.10086\.cn\/biz-orange\/DN\/(?:explorePage\/getAdverList|emotionMarket)(?:\?.*)?$/i then reject_dict(200)
 request if ${url} ~= /^https?:\/\/(?:client\.app\.coc|clientaccess)\.10086\.cn\/biz-orange\/(?:DN\/(?:toast\/getToastRule|detainment\/august\/getPages|mZonePage\/isShowAndWindowInfo)|DH\/toast\/august\/(?:getToast|getPages)|DA\/liveSuspension\/getPageCode)(?:\?.*)?$/i then reject_dict(200)
@@ -19,8 +24,8 @@ response if ${url} ~= /^https:\/\/touch\.10086\.cn\/i\/v1\/pay\/popWindowQry\/[^
 response if ${url} ~= /^https:\/\/ad\.mcloud\.139\.com\/advertapi\/adv-filter\/adv-filter\/AdInfoFilter\/getAdInfos(?:\?.*)?$/i && ${response.status} == 200 then response.json.jq("if (.body? | type) == \"array\" then .body = [] else . end")
 
 [Script]
-# 解密清洗中国移动 12.x 核心加密接口（开屏素材、首页聚合弹窗/悬浮球、弹窗排序、水滴广告、我的页营销卡片与瀑布流）
-response if ${url} ~= /^https:\/\/(?:client\.app\.coc|apm\.app\.coc|clientaccess)\.10086\.cn\/biz-orange\/DN\/(?:init\/startInit|multipleInterfaces\/aggregationData|homepagePopup\/getSortInfo|dropsAdverService\/getDropsAdverNew|mypage\/getMyPageWaterFall|myPageNew\/getMyPageNew|titleBar\/getMetaverse)(?:\?.*)?$/i && ${request.method} == "POST" && ${response.status} == 200 then script("https://raw.githubusercontent.com/hb1314bye-afk/gate/main/loon-plugins/chinamobile-adblock.js") with tag="中国移动广告净化", timeout=20, requires_body=true
+# 解密清洗中国移动 12.x 核心加密接口（开屏素材与 SDK 开关、首页聚合弹窗/悬浮球、弹窗排序、水滴广告、我的页营销卡片与瀑布流）
+response if ${url} ~= /^https:\/\/(?:client\.app\.coc|apm\.app\.coc|clientaccess)\.10086\.cn\/biz-orange\/DN\/(?:init\/startInit|multipleInterfaces\/aggregationData|homepagePopup\/getSortInfo|dropsAdverService\/getDropsAdverNew|mypage\/getMyPageWaterFall|myPageNew\/getMyPageNew|titleBar\/getMetaverse)(?:\?.*)?$/i && ${request.method} == "POST" && ${response.status} == 200 then script("https://raw.githubusercontent.com/hb1314bye-afk/gate/main/loon-plugins/chinamobile-adblock.js?v=2") with tag="中国移动广告净化", timeout=20, requires_body=true
 
 [MITM]
-hostname = client.app.coc.10086.cn, clientaccess.10086.cn, apm.app.coc.10086.cn, app.10086.cn, touch.10086.cn, ad.mcloud.139.com
+hostname = client.app.coc.10086.cn, clientaccess.10086.cn, apm.app.coc.10086.cn, app.10086.cn, touch.10086.cn, ad.mcloud.139.com, ggc.miguvideo.com, ggx*.miguvideo.com
