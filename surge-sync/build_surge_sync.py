@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -113,15 +114,33 @@ VALID_RULE_TYPES = {
 }
 
 
-def fetch_text(url: str, retries: int = 3) -> str:
+def _to_jsdelivr_url(url: str) -> str | None:
+    m = re.match(
+        r"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$",
+        url,
+    )
+    if m:
+        owner, repo, branch, path = m.groups()
+        return f"https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}"
+    return None
+
+
+def fetch_text(url: str, retries: int = 5) -> str:
+    candidates = [url]
+    jsd = _to_jsdelivr_url(url)
+    if jsd:
+        candidates.append(jsd)
     last_err: Exception | None = None
-    for _ in range(retries):
-        try:
-            req = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return resp.read().decode("utf-8", errors="replace")
-        except Exception as exc:
-            last_err = exc
+    for attempt in range(retries):
+        for target in candidates:
+            try:
+                req = urllib.request.Request(target, headers=HEADERS)
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return resp.read().decode("utf-8", errors="replace")
+            except Exception as exc:
+                last_err = exc
+        if attempt < retries - 1:
+            time.sleep(min(2 * (attempt + 1), 10))
     raise RuntimeError(f"Failed to fetch {url}: {last_err}")
 
 
