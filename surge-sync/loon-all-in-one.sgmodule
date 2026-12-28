@@ -1,5 +1,5 @@
 #!name=Loon 全量去广告与增强同步 · Auto
-#!desc=每日自动合并 fmz200 + kelee.one（广告平台/HTTPDNS/可莉/闲鱼/淘宝/夸克/B站）+ 自建（中国移动v2/波点音乐/YouTube简中字幕/晓晓优选/PingMe/测速V8）。当前含 URL重写 518 / Body重写 132 / MapLocal 940 / 脚本 255 / MITM 1044；去广告域名拦截由 RULE-SET (3279 条) 协同生效。
+#!desc=每日自动合并 fmz200 + kelee.one（广告平台/HTTPDNS/可莉/闲鱼/淘宝/夸克/B站）+ 自建（中国移动v2/波点音乐/YouTube简中字幕/晓晓优选/PingMe）。当前含 URL重写 518 / Body重写 132 / MapLocal 940 / 脚本 253 / MITM 1044；去广告域名拦截由 RULE-SET (3279 条) 协同生效。
 #!category=去广告
 #!system=ios
 
@@ -1610,8 +1610,6 @@ YouTube Google 简中字幕 = type=http-response,pattern=^https:\/\/(?:www|m|mus
 PingMe 账号参数捕获 = type=http-request,pattern=^https:\/\/api\.pingmeapp\.net\/app\/queryBalanceAndBonus(?:\?|$),requires-body=false,timeout=20,script-path=https://raw.githubusercontent.com/hb1314bye-afk/gate/main/surge-modules/pingme/pingme-surge.js,script-update-interval=3600
 PingMe 定时签到 = type=cron,cronexp="30 8,20 * * *",wake-system=true,timeout=600,script-path=https://raw.githubusercontent.com/hb1314bye-afk/gate/main/surge-modules/pingme/pingme-surge.js,script-update-interval=3600
 PingMe 手动签到 = type=generic,timeout=600,script-path=https://raw.githubusercontent.com/hb1314bye-afk/gate/main/surge-modules/pingme/pingme-surge.js,script-update-interval=3600
-Surge测速 V8 Apple = type=generic,engine=webview,timeout=180,script-path=https://raw.githubusercontent.com/hb1314bye-afk/gate/main/surge-modules/speedtest/surge-speedtest-v8-verified.js?v=8.20261018,script-update-interval=3600,argument=direction=both&mode=concurrent&adaptive=true&concurrency=16&duration=15&warmup=2&maxMB=unlimited&chunkKB=32000&uploadChunkKB=32000&requestTimeout=15&notify=false&test_source=apple&upload_source=apple
-Surge测速 V8 CF = type=generic,engine=webview,timeout=120,script-path=https://raw.githubusercontent.com/hb1314bye-afk/gate/main/surge-modules/speedtest/surge-speedtest-v8-verified.js?v=8.20261018,script-update-interval=3600,argument=direction=download&mode=concurrent&adaptive=true&concurrency=16&duration=15&warmup=2&maxMB=unlimited&chunkKB=32000&requestTimeout=15&notify=false&test_source=Cloudflare
 晓晓优选抓token = type=http-response, pattern=^https:\/\/xxyx-client-api\.xiaoxiaoyouxuan\.com\/my, script-path=https://raw.githubusercontent.com/fmz200/wool_scripts/main/Scripts/cookie/get_cookie.js, requires-body=true, timeout=60
 晓晓优选每日任务 = type=cron, cronexp="16 7 * * *", script-path=https://raw.githubusercontent.com/fmz200/wool_scripts/main/Scripts/xxyx/xxyx_signin.js, timeout=300, wake-system=1
 晓晓优选面板 = type=generic, script-path=https://gist.githubusercontent.com/hb1314bye-afk/00c9b5a3318de94d3e0c3444c9011cd0/raw/xxyx-panel.js, timeout=300
@@ -1862,8 +1860,6 @@ ProtoBuf处理 = type=http-response, pattern=(?i)^https:\/\/(grpc\.biliapi\.net|
 
 [Panel]
 PingMe 一键手动签到 = title="PingMe 手动签到",content="点击右侧刷新按钮开始签到；完成后查看 Surge 通知",style=info,script-name=PingMe 手动签到,update-interval=0
-Surge测速 V8 Apple = title="Surge测速 V8 · Apple",content="V8 新版本核验 · 16路并发\n不限总流量 · 手动刷新启动\n每路最多受Surge自身约32MB响应限制",style=info,script-name=Surge测速 V8 Apple
-Surge测速 V8 CF = title="Surge测速 V8 · Cloudflare",content="V8 新版本核验 · 16路并发\n不限总流量 · 手动刷新启动",style=info,script-name=Surge测速 V8 CF
 晓晓优选手动任务 = script-name=晓晓优选面板, update-interval=86400, title="晓晓优选每日任务", content="点右侧刷新按钮立即执行签到、分享、观看任务；每天 07:16 也会自动跑", icon=checkmark.seal.fill, icon-color=#34C759
 
 [MITM]

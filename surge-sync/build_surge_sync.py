@@ -4,7 +4,7 @@
 上游来源（每日由 GitHub Actions 自动拉取最新）：
   1. fmz200/wool_scripts (Surge blockAds / blockHTTPDNS + Loon blockAds)
   2. bunizao/Mirrored (kelee.one 镜像：广告平台 / HTTPDNS / 可莉 / 闲鱼 / 淘宝 / 夸克 / B站)
-  3. 本仓库自建模块/插件 (中国移动 v2 / 波点音乐 / YouTube 简中字幕 / 晓晓优选 / PingMe / 测速 V8)
+  3. 本仓库自建模块/插件 (中国移动 v2 / 波点音乐 / YouTube 简中字幕 / 晓晓优选 / PingMe)
   4. 晓晓优选实测补漏广告域名与兼容修复
 
 输出文件：
@@ -502,12 +502,11 @@ def main() -> None:
     ):
         add_mitm(h)
 
-    # 波点音乐 / YouTube Google 简中字幕 / PingMe / 测速 V8（直接读取本仓库 .sgmodule，修改即自动同步）
+    # 波点音乐 / YouTube Google 简中字幕 / PingMe（直接读取本仓库 .sgmodule，修改即自动同步）
     for rel_mod, tag in (
         ("surge-modules/bdyybata1.sgmodule", "bodian"),
         ("surge-modules/youtube-zh-google.sgmodule", "ytzh"),
         ("surge-modules/pingme.sgmodule", "pingme"),
-        ("surge-modules/speedtest.sgmodule", "speedtest"),
     ):
         msecs = parse_sections(read_local_or_raw(rel_mod))
         for l in msecs.get("Header Rewrite", []):
@@ -615,7 +614,7 @@ def main() -> None:
     # 4. 组装 .sgmodule 文件（无 [Rule] 段，保证不抢占 Surge.conf 的 Tailscale/抖音/白名单规则优先级；无 Sub-Store）
     sgmodule_parts = [
         "#!name=Loon 全量去广告与增强同步 · Auto",
-        f"#!desc=每日自动合并 fmz200 + kelee.one（广告平台/HTTPDNS/可莉/闲鱼/淘宝/夸克/B站）+ 自建（中国移动v2/波点音乐/YouTube简中字幕/晓晓优选/PingMe/测速V8）。当前含 URL重写 {len(ur_out)} / Body重写 {len(br_out)} / MapLocal {len(ml_out)} / 脚本 {len(sc_out)} / MITM {len(final_mitm_list)}；去广告域名拦截由 RULE-SET ({rule_total} 条) 协同生效。",
+        f"#!desc=每日自动合并 fmz200 + kelee.one（广告平台/HTTPDNS/可莉/闲鱼/淘宝/夸克/B站）+ 自建（中国移动v2/波点音乐/YouTube简中字幕/晓晓优选/PingMe）。当前含 URL重写 {len(ur_out)} / Body重写 {len(br_out)} / MapLocal {len(ml_out)} / 脚本 {len(sc_out)} / MITM {len(final_mitm_list)}；去广告域名拦截由 RULE-SET ({rule_total} 条) 协同生效。",
         "#!category=去广告",
         "#!system=ios",
         "",
