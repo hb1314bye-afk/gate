@@ -83,11 +83,12 @@ EXTRA_REJECT_RULES = [
     "AND,((DOMAIN-KEYWORD,ggx),(DOMAIN-SUFFIX,miguvideo.com))",
 ]
 
-# 必须保留在 MITM 排除列表的酷我/波点音频 CDN
+# 必须保留在 MITM 排除列表的酷我/波点音频 CDN 与爱奇艺 VIP 防误解
 MITM_EXCLUSIONS = [
     "-*.sycdn.kuwo.cn",
     "-*imgcdn.kuwo.cn",
     "-*cdn.kuwo.cn",
+    "-i.vip.iqiyi.com",
 ]
 
 # Sub-Store / Script-Hub 留在 Surge.conf 本地常驻，不放入去广告模块
