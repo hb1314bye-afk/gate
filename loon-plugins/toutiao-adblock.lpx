@@ -1,0 +1,23 @@
+#!name = 今日头条去开屏广告
+#!desc = 适配今日头条 19.x：迫降 toutiaoapi.com QUIC 隧道、清空开屏广告下发与排期队列（覆盖本地预加载缓存）、延长冷启动免广告期并屏蔽广告图床，保留新闻与视频等全部正常功能。
+#!author = Antigravity
+#!homepage = https://github.com/hb1314bye-afk/gate
+#!icon = https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/TouTiao.png
+#!tag = 去广告
+
+[Rule]
+# 迫降 toutiaoapi.com 的 QUIC 隧道回 TCP HTTPS（避免开屏接口绕过 MITM）
+AND,((PROTOCOL,QUIC),(DOMAIN-SUFFIX,toutiaoapi.com)),REJECT
+# 兜底拦截头条开屏广告素材图床
+AND,((DOMAIN-KEYWORD,-ad-),(DOMAIN-SUFFIX,byteimg.com)),REJECT
+
+[Rewrite]
+# 拦截开屏 ACK 上报与彩蛋/品牌预加载广告
+request if ${url} ~= /^https?:\/\/api\d+-normal-[a-z0-9-]+\.toutiaoapi\.com\/api\/ad\/(?:splash\/stat\/ack|v\d+\/(?:egg|search\/brand\/preload))\//i then reject_dict(200)
+
+[Script]
+# 清空今日头条开屏下发列表与排期队列、延长冷启动免广告期
+response if ${url} ~= /^https?:\/\/api\d+-normal-[a-z0-9-]+\.toutiaoapi\.com\/api\/(?:ad\/splash|coldstart)\//i && ${response.status} == 200 then script("https://raw.githubusercontent.com/hb1314bye-afk/gate/main/loon-plugins/toutiao-adblock.js?v=1") with tag="今日头条去开屏", timeout=10, requires_body=true
+
+[MITM]
+hostname = api*-normal-lq.toutiaoapi.com, api*-normal-xh.toutiaoapi.com, api*-normal-lf.toutiaoapi.com, api*-normal-hl.toutiaoapi.com, api*-normal-c-lq.toutiaoapi.com, api*-normal-c-xh.toutiaoapi.com, api*-normal-c-lf.toutiaoapi.com, api*-normal-c-hl.toutiaoapi.com
